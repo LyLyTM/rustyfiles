@@ -653,6 +653,7 @@ pub fn new_folder(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
     let p = unique_name(dir, name, "");
     match std::fs::create_dir(&p) {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => new_item_by_shell(&p, true)?,
+        Err(e) if crate::protected::refused(dir, &e) => return Err(crate::protected::Blocked.into()),
         r => r?,
     }
     Ok(p)
@@ -662,6 +663,7 @@ pub fn new_text_file(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
     let p = unique_name(dir, name, ".txt");
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => new_item_by_shell(&p, false)?,
+        Err(e) if crate::protected::refused(dir, &e) => return Err(crate::protected::Blocked.into()),
         r => drop(r?),
     }
     Ok(p)
@@ -840,6 +842,14 @@ impl Tracker {
             2 => crate::fastcopy::Verify::Full,
             _ => crate::fastcopy::Verify::Off,
         }
+    }
+
+    /// Blocks while the card is paused (Cancel ends the wait too), then says whether the work was cancelled.
+    pub fn stopped(&self) -> bool {
+        while self.paused.load(Ordering::Relaxed) && !self.cancel.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        self.cancel.load(Ordering::Relaxed)
     }
 
     pub fn new(on_progress: Box<dyn Fn(u32, u32, Option<String>) + Send + Sync>, cancel: Arc<AtomicBool>) -> Self {

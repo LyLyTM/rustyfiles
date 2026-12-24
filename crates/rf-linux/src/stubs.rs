@@ -238,6 +238,9 @@ pub mod ctxmenu {
     pub fn parse_label(s: &str) -> (String, Option<String>, Option<char>) {
         (s.replace('&', ""), None, None)
     }
+    pub fn readable_label(label: &str) -> &str {
+        label
+    }
     pub fn build(_owner: isize, _target: &ShellTarget, _extended: bool) -> anyhow::Result<(u64, Vec<ShellItem>)> {
         Ok((0, Vec::new()))
     }
@@ -601,6 +604,15 @@ pub mod everything {
     pub fn search(_pattern: &str, _dirs_only: bool, _max: usize) -> Vec<(PathBuf, bool)> { Vec::new() }
 }
 
+/// "Continue" on a folder that answers "Access denied" goes through icacls and Windows' prompt (issue 2723): never offered here.
+pub mod grant_access {
+    use std::path::Path;
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Outcome { Done, Declined, Failed }
+    pub fn offered_for(_dir: &Path) -> bool { false }
+    pub fn grant_read(_dir: &Path) -> Outcome { Outcome::Failed }
+}
+
 pub mod explorer_catch {
     use std::path::PathBuf;
     use std::time::Duration;
@@ -886,6 +898,10 @@ pub mod network {
     pub fn network_shortcuts() -> Vec<(String, PathBuf)> { crate::gvfs::mounts() }
     pub fn map_drive_dialog(_owner: isize) {}
     pub fn disconnect_drive_dialog(_owner: isize) {}
+    /// The Windows windows the Network menu starts. Linux has none of them: the menu's items do nothing here.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum NetCmd { SharingCenter, Adapters, Settings, AdvancedSharing, AddLocation }
+    pub fn run_net_command(_c: NetCmd) {}
     #[derive(Clone, Debug, PartialEq, Eq)]
     pub enum SignInPlace {
         Drive(char),
@@ -1129,16 +1145,49 @@ pub mod security {
         format!("gid:{gid}")
     }
 
-    /// Formats a POSIX mode bitmask as e.g. `rwxr-xr-x (0755)`.
+    /// Formats a POSIX mode bitmask as e.g. `rwxr-xr-x (0755)`. The setuid, setgid and sticky bits show the way `ls -l` writes
+    /// them: an `s` or `t` in the place of the `x` they sit on, a capital letter when that `x` is not set (`rwsr-xr-x`, `rwxrwxrwt`).
     pub fn format_mode(mode: u32) -> String {
         let bits = mode & 0o7777;
         let mut s = String::with_capacity(9);
-        for shift in [6, 3, 0] {
+        // (the shift of the class's three bits, the special bit that takes the place of its `x`, the letter when `x` is set)
+        for (shift, special, letter) in [(6, 0o4000, 's'), (3, 0o2000, 's'), (0, 0o1000, 't')] {
             s.push(if bits & (4 << shift) != 0 { 'r' } else { '-' });
             s.push(if bits & (2 << shift) != 0 { 'w' } else { '-' });
-            s.push(if bits & (1 << shift) != 0 { 'x' } else { '-' });
+            let x = bits & (1 << shift) != 0;
+            s.push(match (bits & special != 0, x) {
+                (true, true) => letter,
+                (true, false) => letter.to_ascii_uppercase(),
+                (false, true) => 'x',
+                (false, false) => '-',
+            });
         }
         format!("{s} ({bits:04o})")
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::format_mode;
+
+        #[test]
+        fn the_nine_permission_bits_read_like_ls() {
+            assert_eq!(format_mode(0o755), "rwxr-xr-x (0755)");
+            assert_eq!(format_mode(0o644), "rw-r--r-- (0644)");
+            assert_eq!(format_mode(0), "--------- (0000)");
+            // the file type bits of st_mode are not part of the permissions
+            assert_eq!(format_mode(0o100644), "rw-r--r-- (0644)");
+        }
+
+        #[test]
+        fn setuid_setgid_and_sticky_take_the_place_of_x() {
+            assert_eq!(format_mode(0o4755), "rwsr-xr-x (4755)", "passwd: setuid with x");
+            assert_eq!(format_mode(0o4644), "rwSr--r-- (4644)", "setuid without x is a capital S");
+            assert_eq!(format_mode(0o2755), "rwxr-sr-x (2755)");
+            assert_eq!(format_mode(0o2745), "rwxr-Sr-x (2745)");
+            assert_eq!(format_mode(0o1777), "rwxrwxrwt (1777)", "/tmp");
+            assert_eq!(format_mode(0o1776), "rwxrwxrwT (1776)");
+            assert_eq!(format_mode(0o7777), "rwsrwsrwt (7777)");
+        }
     }
 
     pub fn read(path: &Path) -> anyhow::Result<Security> {
