@@ -42,6 +42,7 @@ pub enum Page {
     Tags,
     Look,
     Ferry,
+    Cloud,
     Search,
     Addons,
     Advanced,
@@ -50,7 +51,7 @@ pub enum Page {
     About,
 }
 
-const PAGES: [(Page, L, &str); 17] = [
+const PAGES: [(Page, L, &str); 18] = [
     (Page::General, L::Settings, "Genel"),
     (Page::Appearance, L::Palette, "Görünüm"),
     (Page::Dock, L::PanelBottom, "Dock"),
@@ -63,6 +64,7 @@ const PAGES: [(Page, L, &str); 17] = [
     (Page::Look, L::Eye, "DirectLook"),
     (Page::Search, L::Search, "HyperSearch"),
     (Page::Ferry, L::Send, "Ferry"),
+    (Page::Cloud, L::Cloud, "Cloud"),
     (Page::Addons, L::Package, "Eklenti mağazası"),
     (Page::Advanced, L::Wrench, "Gelişmiş"),
     (Page::Speed, L::Gauge, "Hız testi"),
@@ -593,6 +595,7 @@ fn build_page(page: Page, p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyEle
         Page::Tags => tags(p, cx),
         Page::Look => look(p, s, cx),
         Page::Ferry => crate::ferry::page(p, s, cx),
+        Page::Cloud => crate::cloud::page(p, cx),
         Page::Search => quick_search_cards(p, s, cx),
         Page::Addons => crate::addons_page::page(p, cx),
         // the developer tools are a part of Gelişmiş (they had a page of their own)
@@ -623,6 +626,7 @@ pub fn page_from_arg(name: &str) -> Page {
         "hypersearch" => Page::Search,
         "advanced" => Page::Advanced,
         "addons" => Page::Addons,
+        "cloud" => Page::Cloud,
         "about" => Page::About,
         _ => Page::Look,
     }

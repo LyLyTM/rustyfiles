@@ -70,6 +70,7 @@ pub enum Sub {
     LookTypes,
     Addons,
     Ferry,
+    Cloud,
     Organizer,
     Performance,
     Admin,
@@ -124,7 +125,7 @@ const fn s(sub: Sub, cat: Cat, icon: L, name: &'static str, blurb: &'static str,
 }
 
 /// Every sub-page, in the order of its category's cards.
-pub static SUBS: [SubInfo; 47] = [
+pub static SUBS: [SubInfo; 48] = [
     s(Sub::GeneralLanguage, Cat::General, L::Languages, "Dil ve bölge", "Arayüzün dili, tarih ve boyut biçimi", true),
     s(Sub::GeneralStartup, Cat::General, L::Power, "Başlangıç", "Açılışta ne açılır, Windows ile başlatma, arka planda çalışma", true),
     s(Sub::GeneralOps, Cat::General, L::ListChecks, "İşlemler ve bildirimler", "Kopyalama ilerlemesi, bitince bildirim ve ses", true),
@@ -167,6 +168,7 @@ pub static SUBS: [SubInfo; 47] = [
     s(Sub::LookTypes, Cat::Look, L::FileType, "Önizlenecek dosyalar", "Hangi dosyaların önizleneceği", true),
     s(Sub::Addons, Cat::Addons, L::Package, "Eklenti mağazası", "Eklentileri ve temaları kurma, kaldırma", true),
     s(Sub::Ferry, Cat::Addons, L::Send, "Ferry", "Yakındaki cihazlara dosya gönderme", true),
+    s(Sub::Cloud, Cat::Files, L::Cloud, "Cloud", "S3, R2, MinIO and Google Cloud connections", true),
     s(Sub::Organizer, Cat::Addons, L::WandSparkles, "Dosya düzenleyici", "Klasörleri kurallarla düzenleme", true),
     s(Sub::Performance, Cat::Advanced, L::Gauge, "Performans", "Performans bilgisi", true),
     s(Sub::Admin, Cat::Advanced, L::ShieldCheck, "Yönetici izinleri", "Yönetici izni gereken özellikler", true),
@@ -232,6 +234,7 @@ pub fn from_old(page: Page) -> Place {
         Page::Tags => Sub::Tags,
         Page::Look => Sub::LookWindow,
         Page::Ferry => Sub::Ferry,
+        Page::Cloud => Sub::Cloud,
         Page::Search => Sub::HyperSearch,
         Page::Addons => Sub::Addons,
         Page::Advanced => Sub::Performance,
@@ -259,6 +262,7 @@ pub fn place_from_arg(name: &str) -> Place {
         "hypersearch" => Place::sub(Sub::HyperSearch),
         "advanced" => Place::cat(Cat::Advanced),
         "addons" => Place::sub(Sub::Addons),
+        "cloud" => Place::sub(Sub::Cloud),
         "about" => Place::sub(Sub::About),
         // (DirectLook's own "Settings": its page, as before the categories)
         "directlook" => Place::sub(Sub::LookWindow),
@@ -328,6 +332,7 @@ pub fn arg_of(sub: Sub) -> &'static str {
         Sub::LookTypes => "files",
         Sub::Addons => "addons",
         Sub::Ferry => "ferry",
+        Sub::Cloud => "cloud",
         Sub::Organizer => "organizer",
         Sub::Performance => "performance",
         Sub::Admin => "admin",

@@ -53,8 +53,31 @@ access_key_env = "GCS_HMAC_ACCESS_KEY"
 secret_key_env = "GCS_HMAC_SECRET"
 ```
 
-Then set the variables in the environment (or the OS credential store
-integration, once wired) and restart the app.
+Then set the variables in the environment and restart the app.
+
+## In the app
+
+**Settings > Cloud** (Files category) lists the connections and adds, edits,
+removes and tests them. The form picks the provider and takes the name,
+endpoint, region, bucket and the *names* of the key environment variables —
+the secret values themselves are never typed into or saved by the app.
+Profiles are written to `cloud.toml` next to `settings.toml` (the format
+above; hand edits are re-read when the page is shown). **Test** lists the
+profile's bucket root (or all buckets when no bucket is set) in the
+background and reports the result on the connection's card.
+
+The sidebar gains a **Cloud** section once a connection exists: one row per
+connection, opening its bucket as a folder. Prefixes are folders (double-click
+to enter, breadcrumb to go back). The pane's toolbar refreshes, uploads a
+local file into the shown prefix, downloads the selected object into the
+Downloads folder, copies a presigned link (one hour) and deletes the
+selected object after a confirmation. Every network call runs on a
+background thread; loading and errors are shown in the pane.
+
+Not wired yet: copy/move and rename inside the pane, drag-and-drop to or
+from a local pane, progress bars for large transfers, bucket creation, and
+the macOS app. The Windows window itself still needs a manual pass (this
+branch was built and unit-tested on Linux).
 
 ## Operations
 

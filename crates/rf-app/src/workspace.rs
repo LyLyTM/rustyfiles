@@ -1527,6 +1527,8 @@ pub const SELECT_TAB_PREFIX: &str = "\u{1}select-tab:";
 /// A second launch on a shell folder (a phone, Network…) reaches the running window as this
 /// prefix plus the folder's parsing name (and, in a saved session, a tab and its name).
 pub const SHELL_PREFIX: &str = "rustyfiles-shell:";
+/// A cloud connection tab in the saved session: this, then the profile name, a tab, the prefix.
+pub const CLOUD_PREFIX: &str = "rustyfiles-cloud:";
 
 /// How a tab is kept in the saved session: a folder's path, a search's folder, the Recycle Bin,
 /// Downloads, Settings and shell folders (a phone…) by name; other places come back as Home ("").
@@ -1543,6 +1545,7 @@ fn session_text(loc: &Location) -> String {
         // (a Settings tab came back as Home after a restart, Discord 2026-12-20)
         Location::Settings => "rustyfiles:settings".into(),
         Location::Shell { parsing, name } => format!("{SHELL_PREFIX}{parsing}\t{name}"),
+        Location::Cloud { profile, prefix } => format!("{CLOUD_PREFIX}{profile}\t{prefix}"),
         _ => String::new(),
     }
 }
@@ -1664,6 +1667,12 @@ pub(crate) fn selection_for(p: &Path) -> Option<(Location, String)> {
 pub fn parse_launch(msg: &str) -> (Location, Option<String>) {
     let m = msg.trim();
     let m = if m == WIN_E_ARG { win_e_place() } else { m };
+    if let Some(rest) = m.strip_prefix(CLOUD_PREFIX) {
+        let (profile, prefix) = rest.split_once('\t').unwrap_or((rest, ""));
+        if !profile.is_empty() {
+            return (Location::Cloud { profile: profile.to_string(), prefix: prefix.to_string() }, None);
+        }
+    }
     if let Some(rest) = m.strip_prefix(SHELL_PREFIX) {
         let (parsing, name) = rest.split_once('\t').unwrap_or((rest, ""));
         return (Location::Shell { parsing: parsing.to_string(), name: name.to_string() }, None);
@@ -9450,6 +9459,18 @@ impl Workspace {
         let (with_groups, group_shown) = self.append_sidebar_groups(col, &cur, rail, p, cx);
         col = with_groups;
         shown_elsewhere |= group_shown;
+        // The cloud connections (Settings > Cloud): one row each, opening its bucket as a folder.
+        // Shown only when a connection exists, so the sidebar is unchanged for everyone else.
+        let cloud_profiles = crate::cloud::profiles(cx);
+        if !cloud_profiles.is_empty() {
+            col = col.child(header(t!("Cloud")));
+            for (i, profile) in cloud_profiles.into_iter().enumerate() {
+                let loc = Location::Cloud { profile: profile.name.clone(), prefix: String::new() };
+                let active = matches!(&cur, Location::Cloud { profile: at, .. } if *at == profile.name);
+                shown_elsewhere |= active;
+                col = col.child(self.sidebar_item(("sb-s3cloud", i).into(), L::Cloud, p.accent, profile.name, loc, active, false, None, p, cx, &[]));
+            }
+        }
         let hidden = cx.global::<crate::settings::Settings>().sidebar_hidden.clone();
         let shown = |k: &str| !hidden.iter().any(|h| h == k);
         // (with the folder tree on, the drives are the tree's roots: the user found the second list of them needless)

@@ -22,6 +22,9 @@ pub enum Location {
     DiskUsage(PathBuf),
     /// HyperDownload's page: what is downloading and what was downloaded.
     Downloads,
+    /// An S3-compatible cloud connection (Settings > Cloud): the profile's name and the
+    /// object prefix shown as a folder ("" is the bucket root, else it ends with `/`).
+    Cloud { profile: String, prefix: String },
     /// The "What's new" page a window shows once after an update (not saved in a session: it is only ever shown once).
     WhatsNew,
 }
@@ -126,6 +129,12 @@ impl Location {
             },
             Location::Search { root, .. } => Some(Location::Path(root.clone())),
             Location::DiskUsage(p) => Some(Location::Path(p.clone())),
+            // up one prefix; the bucket root's parent is Home, where the connections are listed
+            Location::Cloud { profile, prefix } => Some(match prefix.trim_end_matches('/').rsplit_once('/') {
+                Some((parent, _)) => Location::Cloud { profile: profile.clone(), prefix: format!("{parent}/") },
+                None if !prefix.is_empty() => Location::Cloud { profile: profile.clone(), prefix: String::new() },
+                None => Location::Home,
+            }),
             Location::RecycleBin | Location::Settings | Location::Tag(_) | Location::Library { .. } | Location::Downloads | Location::WhatsNew => {
                 Some(Location::Home)
             }
@@ -147,6 +156,10 @@ impl Location {
             Location::Shell { name, .. } => name.clone(),
             Location::DiskUsage(p) => crate::tr::tr("Disk kullanımı — {name}").replace("{name}", &display_name(p)),
             Location::Downloads => "HyperDownload".into(),
+            Location::Cloud { profile, prefix } => match prefix.trim_end_matches('/').rsplit('/').next() {
+                Some(name) if !name.is_empty() => name.to_string(),
+                _ => profile.clone(),
+            },
             Location::WhatsNew => "Yenilikler".into(),
             Location::Path(p) => display_name(p),
         }

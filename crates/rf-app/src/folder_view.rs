@@ -2039,6 +2039,8 @@ pub struct FolderView {
     disk_usage: Option<Entity<crate::disk_usage::DiskUsageView>>,
     /// HyperDownload's page, while this view shows it.
     pub(crate) downloads: Option<Entity<crate::downloads_view::DownloadsView>>,
+    /// The cloud bucket pane of this tab (Settings > Cloud connections).
+    cloud: Option<Entity<crate::cloud::CloudView>>,
     /// Git status of the repository containing this folder (if any).
     pub git: Option<Arc<rf_win::git::GitStatus>>,
     /// Last commit per child of the current folder (commit columns), keyed by name.
@@ -2508,6 +2510,7 @@ impl FolderView {
             _bin_sub: None,
             disk_usage: None,
             downloads: None,
+            cloud: None,
             git: None,
             git_commits: None,
             column_cache: Default::default(),
@@ -2603,6 +2606,7 @@ impl FolderView {
             Location::Shell { .. } => L::Usb,
             Location::DiskUsage(_) => L::ChartPie,
             Location::Downloads => L::ArrowDownToLine,
+            Location::Cloud { .. } => L::Cloud,
             Location::WhatsNew => L::Sparkles,
             Location::Path(p) if rf_core::hyperdrive::is_cloud(p) => L::Cloud,
             Location::Path(p) if rf_win::network::server_root(p).is_some() => L::Server,
@@ -14009,6 +14013,26 @@ impl Render for FolderView {
                     }
                 };
                 self.wrap_nav_anim(div().size_full().child(dv).into_any_element(), true)
+            }
+            Location::Cloud { profile, prefix } => {
+                let (profile, prefix) = (profile.clone(), prefix.clone());
+                let cv = match &self.cloud {
+                    Some(cv) if cv.read(cx).place() == (profile.clone(), prefix.clone()) => cv.clone(),
+                    Some(cv) => {
+                        cv.update(cx, |v, cx| v.go(profile, prefix, cx));
+                        cv.clone()
+                    }
+                    None => {
+                        let cv = cx.new(|cx| crate::cloud::CloudView::new(profile, prefix, cx));
+                        cx.subscribe_in(&cv, window, |this, _, ev: &crate::cloud::CloudEvent, _window, cx| match ev {
+                            crate::cloud::CloudEvent::Navigate(loc) => this.navigate(loc.clone(), cx),
+                        })
+                        .detach();
+                        self.cloud = Some(cv.clone());
+                        cv
+                    }
+                };
+                self.wrap_nav_anim(div().size_full().child(cv).into_any_element(), true)
             }
             Location::WhatsNew => {
                 // (no slide of the tab's content on top: the page enters by itself, a stagger of its parts)

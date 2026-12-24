@@ -1,11 +1,11 @@
 //! Connection profiles. Secrets are NEVER stored in the profile file:
 //! a profile only names the environment variables that hold the keys.
 use crate::error::{Error, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::Path;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Provider {
     Aws,
@@ -16,6 +16,31 @@ pub enum Provider {
 }
 
 impl Provider {
+    /// Every provider, in the order a picker shows them.
+    pub const ALL: [Provider; 5] = [Provider::Aws, Provider::CloudflareR2, Provider::Minio, Provider::Gcs, Provider::Custom];
+    /// The name written in the profile file.
+    pub fn key(&self) -> &'static str {
+        match self {
+            Provider::Aws => "aws",
+            Provider::CloudflareR2 => "cloudflare-r2",
+            Provider::Minio => "minio",
+            Provider::Gcs => "gcs",
+            Provider::Custom => "custom",
+        }
+    }
+    pub fn from_key(key: &str) -> Option<Provider> {
+        Provider::ALL.into_iter().find(|p| p.key() == key.trim().to_ascii_lowercase())
+    }
+    /// The name a person picks by.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Provider::Aws => "AWS S3",
+            Provider::CloudflareR2 => "Cloudflare R2",
+            Provider::Minio => "MinIO / self-hosted S3",
+            Provider::Gcs => "Google Cloud Storage (S3 interop)",
+            Provider::Custom => "Other S3-compatible",
+        }
+    }
     pub fn default_region(&self) -> &'static str {
         match self {
             Provider::Aws => "us-east-1",
@@ -28,25 +53,25 @@ impl Provider {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Profile {
     pub name: String,
     pub provider: Provider,
     /// e.g. https://<account>.r2.cloudflarestorage.com, http://localhost:9000.
     /// Omit for AWS (derived from region) and GCS (storage.googleapis.com).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bucket: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_style: Option<bool>,
     #[serde(default = "default_access_env")]
     pub access_key_env: String,
     #[serde(default = "default_secret_env")]
     pub secret_key_env: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_token_env: Option<String>,
 }
 fn default_access_env() -> String { "AWS_ACCESS_KEY_ID".into() }
@@ -71,6 +96,28 @@ impl Profile {
                 self.name, self.provider
             ))),
         }
+    }
+    /// What a profile must have before it is saved or used: a usable name,
+    /// an endpoint where the provider needs one, env-var names (never the
+    /// secret values themselves).
+    pub fn validate(&self) -> Result<()> {
+        let name = self.name.trim();
+        if name.is_empty() || name.chars().any(|c| c.is_control() || c == '/' || c == '\\') {
+            return Err(Error::Config("a connection needs a name without slashes".into()));
+        }
+        if let Some(e) = &self.endpoint {
+            let e = e.trim();
+            if !e.is_empty() && !e.starts_with("https://") && !e.starts_with("http://") {
+                return Err(Error::Config(format!("endpoint '{e}' must start with https:// or http://")));
+            }
+        }
+        self.endpoint()?;
+        for var in [&self.access_key_env, &self.secret_key_env] {
+            if var.trim().is_empty() || var.chars().any(|c| !(c.is_ascii_alphanumeric() || c == '_')) {
+                return Err(Error::Config(format!("'{var}' is not an environment variable name")));
+            }
+        }
+        Ok(())
     }
     pub fn credentials(&self) -> Result<Credentials> {
         let get = |var: &str| {
@@ -103,7 +150,7 @@ impl fmt::Debug for Credentials {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
 pub struct Config {
     #[serde(default)]
     pub profile: Vec<Profile>,
@@ -117,13 +164,28 @@ impl Config {
             if !names.insert(&p.name) {
                 return Err(Error::Config(format!("duplicate profile name '{}'", p.name)));
             }
-            p.endpoint()?; // validate early
+            p.validate()?; // validate early
         }
         Ok(cfg)
     }
     pub fn load(path: &Path) -> Result<Self> {
         let s = std::fs::read_to_string(path)?;
         Self::from_toml(&s)
+    }
+    /// The file as the Settings page writes it. Secrets are not in here:
+    /// a profile only names the environment variables that hold them.
+    pub fn to_toml(&self) -> Result<String> {
+        for p in &self.profile {
+            p.validate()?;
+        }
+        toml::to_string_pretty(self).map_err(|e| Error::Config(e.to_string()))
+    }
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, self.to_toml()?)?;
+        Ok(())
     }
     pub fn get(&self, name: &str) -> Option<&Profile> {
         self.profile.iter().find(|p| p.name == name)
@@ -168,6 +230,27 @@ provider = "gcs"
         assert!(r2.path_style());
         assert_eq!(cfg.get("gcs").unwrap().endpoint().unwrap(), "https://storage.googleapis.com");
         assert_eq!(cfg.get("home-minio").unwrap().region(), "us-east-1");
+    }
+    #[test]
+    fn toml_round_trip_keeps_profiles_and_no_secrets() {
+        let cfg = Config::from_toml(SAMPLE).unwrap();
+        let text = cfg.to_toml().unwrap();
+        assert!(!text.contains("secret_key ="), "{text}");
+        let back = Config::from_toml(&text).unwrap();
+        assert_eq!(back.profile.len(), 4);
+        assert_eq!(back.get("r2").unwrap().provider, Provider::CloudflareR2);
+        assert_eq!(Provider::from_key("cloudflare-r2"), Some(Provider::CloudflareR2));
+        assert_eq!(Provider::from_key("nope"), None);
+    }
+    #[test]
+    fn bad_profiles_rejected() {
+        for bad in [
+            "[[profile]]\nname=\"a/b\"\nprovider=\"aws\"\n",
+            "[[profile]]\nname=\"x\"\nprovider=\"minio\"\nendpoint=\"localhost:9000\"\n",
+            "[[profile]]\nname=\"x\"\nprovider=\"aws\"\nsecret_key_env=\"not a var\"\n",
+        ] {
+            assert!(Config::from_toml(bad).is_err(), "{bad}");
+        }
     }
     #[test]
     fn missing_endpoint_rejected() {

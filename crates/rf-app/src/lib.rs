@@ -48,6 +48,7 @@ mod brand;
 mod ui_font;
 mod settings_transfer;
 mod donate;
+mod cloud;
 mod ferry;
 mod addon_look;
 mod addons;
