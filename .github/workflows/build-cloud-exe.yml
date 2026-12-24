@@ -1,0 +1,89 @@
+name: Build cloud exe
+
+# One-off build of the feat/cloud-storage branch: Windows x64 Setup.exe
+# (Velopack, unsigned) + portable zip, published as a prerelease on this fork.
+on:
+  push:
+    branches: [feat/cloud-storage]
+    paths: [".github/workflows/build-cloud-exe.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+      - name: Build cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: release-x64
+          save-if: false
+      - name: Build
+        run: cargo build --release --locked -p rf-app -p rf-dialog -p rf-shellguard -p rf-elevate -p rf-launcher
+      - name: Collect files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory publish | Out-Null
+          Copy-Item target/release/rustyfiles.exe, target/release/directlook.exe, target/release/rustyfiles-shellguard.exe, target/release/rustyfiles-elevated.exe, target/release/rustyfiles-launcher.exe, target/release/rustyfiles_dialog.dll, LICENSE publish
+          Get-ChildItem publish
+      - name: Portable zip
+        shell: pwsh
+        run: Compress-Archive -Path publish/* -DestinationPath rustyfiles-cloud-portable.zip
+      - name: Install vpk
+        run: dotnet tool install -g vpk --version 1.2.161
+      - name: Pack installer
+        id: pack
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          # the launcher takes the place of Velopack's stub upstream; here it is
+          # simply left out of the packed program files
+          Move-Item publish/rustyfiles-launcher.exe launcher.exe
+          vpk pack -u rustyfiles -v 1.3.5-cloud.1 -p publish -e rustyfiles.exe --packTitle "rustyfiles Cloud" --packAuthors "LyLyTM" -i crates/rf-app/assets/rustyfiles.ico -s crates/rf-app/assets/splash.gif --splashProgressColor "#ff6a1a"
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "vpk chê version 1.3.5-cloud.1, thử 1.3.5"
+            vpk pack -u rustyfiles -v 1.3.5 -p publish -e rustyfiles.exe --packTitle "rustyfiles Cloud" --packAuthors "LyLyTM" -i crates/rf-app/assets/rustyfiles.ico -s crates/rf-app/assets/splash.gif --splashProgressColor "#ff6a1a"
+          }
+          Get-ChildItem Releases
+      - name: Publish prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $notes = @"
+          Bản thử nghiệm tính năng **Cloud storage** của rustyfiles (branch ``feat/cloud-storage``, commit $env:GITHUB_SHA).
+
+          ## Có gì mới
+          - **Settings > Cloud**: thêm/sửa/xóa kết nối AWS S3, Cloudflare R2, MinIO/S3 tự host, Google Cloud Storage (S3 interop) hoặc endpoint S3-compatible tùy chỉnh. Secret không nhập vào app: chỉ khai **tên biến môi trường** chứa access key/secret key.
+          - **Sidebar > Cloud**: mỗi kết nối mở bucket như một thư mục, duyệt prefix như folder.
+          - Upload, download, copy link presigned 1 giờ, xóa object có xác nhận.
+
+          ## Cài đặt
+          Tải ``rustyfiles-win-Setup.exe`` và chạy. Bản này **không ký số (unsigned)** nên Windows SmartScreen sẽ cảnh báo: bấm **More info > Run anyway**. Không muốn cài thì tải ``rustyfiles-cloud-portable.zip``, giải nén và chạy ``rustyfiles.exe``.
+
+          ## Thử kết nối
+          1. Đặt biến môi trường chứa key, ví dụ ``setx RUSTYFILES_S3_ACCESS_KEY ...`` và ``setx RUSTYFILES_S3_SECRET_KEY ...`` rồi mở lại app.
+          2. Mở **Settings > Cloud**, thêm kết nối, chọn provider, nhập endpoint/region/bucket và tên hai biến môi trường trên.
+          3. Bấm **Test** trên thẻ kết nối; báo Connected là dùng được, mở bucket từ sidebar mục Cloud.
+          "@
+          $notes | Out-File -Encoding utf8 notes.md
+          $assets = @("rustyfiles-cloud-portable.zip")
+          $setup = Get-ChildItem Releases/*Setup.exe -ErrorAction SilentlyContinue
+          if ($setup) { $assets += $setup.FullName }
+          $tag = "cloud-v1.3.5-1"
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $assets --clobber --repo $env:GITHUB_REPOSITORY
+            gh release edit $tag --title "rustyfiles Cloud storage (feat/cloud-storage)" --notes-file notes.md --prerelease --repo $env:GITHUB_REPOSITORY
+          } else {
+            gh release create $tag $assets --prerelease --title "rustyfiles Cloud storage (feat/cloud-storage)" --notes-file notes.md --target $env:GITHUB_SHA --repo $env:GITHUB_REPOSITORY
+          }
+          gh release view $tag --repo $env:GITHUB_REPOSITORY --json url,assets --jq '{url: .url, assets: [.assets[] | {name, size}]}'
