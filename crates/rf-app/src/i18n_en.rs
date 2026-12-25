@@ -2243,6 +2243,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Yorumlar", "Comments"),
     ("Yazarlar", "Authors"),
     ("Dosyanın içine yazılır; birden çok etiket ya da yazar noktalı virgülle ayrılır.", "Written into the file; several tags or authors are separated by semicolons."),
+    ("Klasörün desktop.ini dosyasına yazılır; Dosya Gezgini de aynı etiketleri gösterir. Birden çok etiket noktalı virgülle ayrılır.", "Written into the folder's desktop.ini; File Explorer shows the same tags. Several tags are separated by semicolons."),
     ("tablo", "tables"),
     ("bayt/sayfa", "bytes per page"),
     ("dizin, görünüm ve tetikleyici", "indexes, views and triggers"),

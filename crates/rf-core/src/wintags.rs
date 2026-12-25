@@ -36,6 +36,64 @@ pub fn folder_tags(ini: &str) -> Vec<String> {
     Vec::new()
 }
 
+/// The same `desktop.ini` text with the folder's Windows tags replaced by `tags` (empty: removed).
+/// Every other section and key stays as it was; the section is created at the end when absent and
+/// dropped when it is left empty. Tags are trimmed, empties and repeats (any letter case) left out,
+/// and a tag may not hold the separators `;` or a newline.
+pub fn with_folder_tags(ini: &str, tags: &[String]) -> String {
+    let mut clean: Vec<String> = Vec::new();
+    for t in tags {
+        let t = t.trim().replace([';', '\n', '\r'], " ");
+        let t = t.trim().to_string();
+        if !t.is_empty() && !clean.iter().any(|o: &String| o.eq_ignore_ascii_case(&t)) {
+            clean.push(t);
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    let mut inside = false;
+    let mut section_at: Option<usize> = None;
+    for line in ini.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            inside = trimmed.eq_ignore_ascii_case(SECTION);
+            if inside {
+                section_at = Some(out.len());
+            }
+            out.push(line.to_string());
+            continue;
+        }
+        if inside {
+            if let Some((key, _)) = trimmed.split_once('=')
+                && key.trim().eq_ignore_ascii_case("Prop5")
+            {
+                continue;
+            }
+        }
+        out.push(line.to_string());
+    }
+    if !clean.is_empty() {
+        let entry = format!("Prop5=31,{}", clean.join(";"));
+        match section_at {
+            Some(i) => out.insert(i + 1, entry),
+            None => {
+                out.push(SECTION.to_string());
+                out.push(entry);
+            }
+        }
+    } else if let Some(i) = section_at {
+        // drop the section header when nothing is left under it
+        let has_keys = out[i + 1..].iter().take_while(|l| !l.trim().starts_with('[')).any(|l| !l.trim().is_empty());
+        if !has_keys {
+            out.remove(i);
+        }
+    }
+    let mut text = out.join("\r\n");
+    if !text.is_empty() {
+        text.push_str("\r\n");
+    }
+    text
+}
+
 /// The note Windows keeps for a folder in its `desktop.ini` (issue 2038). Explorer shows it in the
 /// Comment column. It lives in the shell class section under the InfoTip key.
 pub fn folder_note(ini: &str) -> Option<String> {
@@ -88,6 +146,20 @@ mod tests {
         assert_eq!(folder_note(ini).as_deref(), Some("Games = fun"));
         assert_eq!(folder_note("[.ShellClassInfo]\nInfoTip=  \n"), None);
         assert_eq!(folder_note("[Other]\nInfoTip=No\n"), None);
+    }
+
+    #[test]
+    fn a_folders_windows_tags_are_written_back() {
+        let ini = "[.ShellClassInfo]\r\nIconResource=x.ico,0\r\nInfoTip=Hi\r\n";
+        let written = with_folder_tags(ini, &["Games".into(), " Work ".into(), "games".into()]);
+        assert_eq!(folder_tags(&written), ["Games", "Work"]);
+        assert!(written.contains("IconResource=x.ico,0") && written.contains("InfoTip=Hi"), "{written}");
+        let replaced = with_folder_tags(&written, &["Solo".into()]);
+        assert_eq!(folder_tags(&replaced), ["Solo"]);
+        let cleared = with_folder_tags(&replaced, &[]);
+        assert!(folder_tags(&cleared).is_empty() && !cleared.contains("Prop5") && !cleared.contains("F29F85E0"), "{cleared}");
+        assert!(cleared.contains("InfoTip=Hi"), "{cleared}");
+        assert_eq!(with_folder_tags("", &[]), "");
     }
 
     #[test]

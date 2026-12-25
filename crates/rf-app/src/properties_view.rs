@@ -411,6 +411,8 @@ struct Loaded {
     folder_icon: Option<(String, i32)>,
     /// Title, tags and the like, when the file's type lets them be written.
     desc: Option<rf_win::props::Editable>,
+    /// A folder's Windows tags ("a; b"), from its desktop.ini.
+    win_tags: Option<String>,
 }
 
 /// The shortcut tab's text fields.
@@ -461,6 +463,9 @@ pub struct PropsView {
     /// comment, authors).
     desc_loaded: Option<rf_win::props::Editable>,
     desc_inputs: Option<[Entity<InputState>; 5]>,
+    /// A folder's Windows tags as loaded, and their text box.
+    win_tags_loaded: Option<String>,
+    win_tags_input: Option<Entity<InputState>>,
     /// A drive's label as loaded, and its text box.
     label_loaded: String,
     label_input: Option<Entity<InputState>>,
@@ -587,6 +592,8 @@ impl PropsView {
             hotkey: crate::hotkey_field::HotkeyState::new(window, cx),
             desc_loaded: None,
             desc_inputs: None,
+            win_tags_loaded: None,
+            win_tags_input: None,
             label_loaded: String::new(),
             label_input: None,
             compat_exe: None,
@@ -648,6 +655,10 @@ impl PropsView {
                     if let Some(d) = l.desc {
                         v.desc_inputs = Some([&d.title, &d.subject, &d.tags, &d.comment, &d.authors].map(|s| mk_input(s, window, cx)));
                         v.desc_loaded = Some(d);
+                    }
+                    if let Some(tags) = l.win_tags {
+                        v.win_tags_input = Some(mk_input(&tags, window, cx));
+                        v.win_tags_loaded = Some(tags);
                     }
                     if let Some(d) = &v.drive {
                         v.label_loaded = d.label.clone();
@@ -879,6 +890,12 @@ impl PropsView {
         Some(rf_win::props::Editable { title: get(0), subject: get(1), tags: get(2), comment: get(3), authors: get(4) })
     }
 
+    /// A folder's Windows tags as typed ("a; b"), when they differ from the ones loaded.
+    fn win_tags_now(&self, cx: &App) -> Option<String> {
+        let v = self.win_tags_input.as_ref()?.read(cx).value().trim().to_string();
+        (Some(&v) != self.win_tags_loaded.as_ref()).then_some(v)
+    }
+
     /// The drive's label as typed, when it differs from the one it has.
     fn label_now(&self, cx: &App) -> Option<String> {
         let v = self.label_input.as_ref()?.read(cx).value().trim().to_string();
@@ -904,6 +921,7 @@ impl PropsView {
             || self.url_now(cx).is_some()
             || self.folder_icon != self.folder_icon_loaded
             || self.desc_now(cx) != self.desc_loaded
+            || self.win_tags_now(cx).is_some()
             || self.label_now(cx).is_some()
     }
 
@@ -966,6 +984,7 @@ impl PropsView {
             _ => None,
         };
         let label = self.label_now(cx);
+        let win_tags = self.win_tags_now(cx);
         // a mapped network drive's share: its name is changed as Explorer's Rename does, not on the server (issue 729)
         let network_share =
             self.drive.as_ref().filter(|d| d.kind == rf_win::drives::DriveKind::Network).and_then(|d| rf_win::drives::share_of(d.letter));
@@ -1032,6 +1051,10 @@ impl PropsView {
             if let Some((was, now)) = &desc {
                 rf_win::props::set_editable(&paths[0], was, now).map_err(|e| named(&paths[0], &format!("{e:#}")))?;
             }
+            if let Some(tags) = &win_tags {
+                let tags: Vec<String> = tags.split(';').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+                rf_win::folder_custom::set_folder_tags(&paths[0], &tags).map_err(|e| named(&paths[0], &format!("{e:#}")))?;
+            }
             if let Some(l) = &label
                 && let Some(share) = &network_share
             {
@@ -1092,6 +1115,9 @@ impl PropsView {
                         v.folder_icon_loaded = v.folder_icon.clone();
                         if v.desc_inputs.is_some() {
                             v.desc_loaded = v.desc_now(cx);
+                        }
+                        if let Some(tags) = v.win_tags_now(cx) {
+                            v.win_tags_loaded = Some(tags);
                         }
                         if let Some(l) = v.label_now(cx) {
                             v.label_loaded = l.clone();
@@ -1878,6 +1904,24 @@ impl PropsView {
                 ],
             ));
         }
+        if let Some(input) = &self.win_tags_input {
+            out.push(card(
+                p,
+                vec![
+                    section(p, t!("Açıklama")),
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .items_center()
+                        .py(px(4.))
+                        .text_sm()
+                        .child(div().w(px(150.)).flex_shrink_0().text_color(p.text_secondary).child(t!("Etiketler")))
+                        .child(text_field(p, input))
+                        .into_any_element(),
+                    note(p, t!("Klasörün desktop.ini dosyasına yazılır; Dosya Gezgini de aynı etiketleri gösterir. Birden çok etiket noktalı virgülle ayrılır.")),
+                ],
+            ));
+        }
         if let Some(pe) = &self.pe {
             let mut rows = vec![section(p, t!("Program"))];
             let mut add = |k: &'static str, v: &Option<String>| {
@@ -2087,6 +2131,7 @@ fn load_one(p: &Path) -> Loaded {
         l.share = rf_win::fileinfo::share_of(p);
         if l.drive.is_none() {
             l.folder_icon = rf_win::folder_custom::folder_icon(p);
+            l.win_tags = Some(rf_win::folder_custom::folder_tags(p).join("; "));
         }
     }
     if is_file {

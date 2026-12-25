@@ -221,6 +221,51 @@ pub fn set_folder_icon(dir: &Path, icon: Option<(&str, i32)>) -> anyhow::Result<
     Ok(())
 }
 
+/// The folder's Windows tags from its `desktop.ini`, in their order.
+pub fn folder_tags(dir: &Path) -> Vec<String> {
+    let text = std::fs::read(dir.join("desktop.ini")).map(|b| decode(&b)).unwrap_or_default();
+    rf_core::wintags::folder_tags(&text)
+}
+
+/// Writes the folder's Windows tags into its `desktop.ini` the way Explorer does (`Prop5=31,a;b`
+/// in the summary section, UTF-16LE with a BOM, other sections and keys kept), marks it hidden +
+/// system and sets the folder's READONLY attribute. Empty tags remove the entry, and the file
+/// itself when nothing else is left in it.
+pub fn set_folder_tags(dir: &Path, tags: &[String]) -> anyhow::Result<()> {
+    let ini = dir.join("desktop.ini");
+    let existed = ini.exists();
+    let text = std::fs::read(&ini).map(|b| decode(&b)).unwrap_or_default();
+    let written = rf_core::wintags::with_folder_tags(&text, tags);
+    let mut lines: Vec<String> = written.lines().map(str::to_string).collect();
+    let empty = tidy(&mut lines);
+    if empty {
+        if existed {
+            set_raw_attrs(&ini, ATTR_NORMAL)?;
+            std::fs::remove_file(&ini)?;
+            let cur = attrs_of(dir).unwrap_or(0);
+            if cur & ATTR_READONLY != 0 {
+                let a = cur & !ATTR_READONLY;
+                set_raw_attrs(dir, if a == 0 { ATTR_NORMAL } else { a })?;
+            }
+        }
+    } else {
+        if existed {
+            set_raw_attrs(&ini, ATTR_NORMAL)?;
+        }
+        let mut out = lines.join("\r\n");
+        out.push_str("\r\n");
+        std::fs::write(&ini, encode(&out))?;
+        set_raw_attrs(&ini, ATTR_HIDDEN | ATTR_SYSTEM)?;
+        let cur = attrs_of(dir).unwrap_or(0);
+        if cur & ATTR_READONLY == 0 {
+            set_raw_attrs(dir, cur | ATTR_READONLY)?;
+        }
+    }
+    let w = wide(dir);
+    unsafe { SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(w.as_ptr() as *const _), None) };
+    Ok(())
+}
+
 /// The variables a folder's `desktop.ini` may use in the path of its icon: the places Windows and programs keep icon files in.
 ///
 /// WHY NOT EVERY VARIABLE (a private security report, 2026-12-15). The path is written by whoever made the folder, which on a share,

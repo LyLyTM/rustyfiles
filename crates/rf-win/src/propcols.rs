@@ -313,6 +313,9 @@ pub fn precheck(attributes: u32) -> Result<(), ReadFail> {
 /// The one property a folder can answer from its own `desktop.ini` (issue 2038).
 pub const COMMENT: &str = "System.Comment";
 
+/// Explorer's tags. A file answers them from its property store; a folder from its `desktop.ini`.
+pub const KEYWORDS: &str = "System.Keywords";
+
 /// The target of a link: a shortcut answers it from the property system and an NTFS symbolic
 /// link or junction from its reparse point (issue 4784).
 pub const LINK_TARGET: &str = "System.Link.TargetParsingPath";
@@ -350,14 +353,16 @@ fn ini_text(bytes: &[u8], acp: u32) -> String {
 /// column of a symbolic link or junction have a value.
 /// Explorer only honours `desktop.ini` in a folder marked read only or system so only those are read.
 fn folder_cells(path: &Path, attributes: u32, names: &[Arc<str>], target: Option<&Path>) -> Vec<PropCell> {
-    let note = if attributes & (attrs::READONLY | attrs::SYSTEM) != 0 {
-        std::fs::read(path.join("desktop.ini")).ok().and_then(|bytes| {
+    let ini = if attributes & (attrs::READONLY | attrs::SYSTEM) != 0 {
+        std::fs::read(path.join("desktop.ini")).ok().map(|bytes| {
             let acp = unsafe { windows::Win32::Globalization::GetACP() };
-            rf_core::wintags::folder_note(&ini_text(&bytes, acp))
+            ini_text(&bytes, acp)
         })
     } else {
         None
     };
+    let note = ini.as_deref().and_then(rf_core::wintags::folder_note);
+    let tags = ini.as_deref().map_or_else(Vec::new, rf_core::wintags::folder_tags);
     names
         .iter()
         .map(|n| {
@@ -365,6 +370,13 @@ fn folder_cells(path: &Path, attributes: u32, names: &[Arc<str>], target: Option
                 match &note {
                     Some(text) => PropCell::new(text, PropValue::text(text)),
                     None => PropCell::empty(),
+                }
+            } else if &**n == KEYWORDS {
+                if tags.is_empty() {
+                    PropCell::empty()
+                } else {
+                    let text = tags.join("; ");
+                    PropCell::new(&text, PropValue::text(&text))
                 }
             } else if &**n == LINK_TARGET {
                 match target {
@@ -565,7 +577,7 @@ impl PropSource for SystemSource {
                 if attributes & attrs::DIRECTORY != 0 {
                     // a folder answers only the Comment column from its note (issue 2038) and a
                     // folder link the Link target column (issue 4784)
-                    if target.is_some() || names.iter().any(|n| &**n == COMMENT) {
+                    if target.is_some() || names.iter().any(|n| matches!(&**n, COMMENT | KEYWORDS)) {
                         return Ok(folder_cells(path, attributes, names, target.as_deref()));
                     }
                     return Err(ReadFail::Unavailable);
