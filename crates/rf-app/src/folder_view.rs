@@ -9285,7 +9285,7 @@ impl FolderView {
     }
 
     pub(crate) fn places_pinned_paths(&self, cx: &App) -> Vec<PathBuf> {
-        self.places.read(cx).pinned.iter().map(|p| p.path.clone()).collect()
+        self.places.read(cx).pinned.iter().filter(|p| !p.explorer).map(|p| p.path.clone()).collect()
     }
 
     /// The drives "Send to" lists after the SendTo folder's entries, as Explorer's does: the removable and the network ones (root,

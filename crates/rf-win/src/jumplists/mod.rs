@@ -247,6 +247,60 @@ pub fn read(app: &AppKey, limit: usize) -> JumpList {
     read_detailed(&Real, app, limit, BUDGET).0
 }
 
+/// The file Explorer keeps its Quick Access pins in: its own jump list, named by the hash of
+/// `Microsoft.Windows.Explorer` (the vector `appid`'s tests hold). The pinned entries of that list are
+/// the folders pinned to Quick Access, in Explorer's order (issue 4324).
+pub const QUICK_ACCESS_FILE: &str = "f01b4d95cf55d32a.automaticDestinations-ms";
+
+/// The folder [`QUICK_ACCESS_FILE`] lives in, for watching it: a folder pinned or unpinned in Explorer
+/// rewrites that one file, and the sidebar follows without a restart (issue 4324).
+pub fn quick_access_dir() -> Option<PathBuf> {
+    appid::recent_root().map(|d| d.join("AutomaticDestinations"))
+}
+
+/// The folders pinned to Explorer's Quick Access, in Explorer's order, at most `limit`. READ-ONLY, like
+/// the rest of this module: the file is read whole and never written, so unpinning stays Explorer's (or
+/// the setting's) business. A pin whose folder is gone from a fixed drive is left out, as a jump list's
+/// dead entry is; one on a network or removable drive is kept without being asked about, so a sleeping
+/// share cannot hold the sidebar up. Empty on any failure. Blocks: call it from a worker thread.
+pub fn quick_access_pins(limit: usize) -> Vec<PathBuf> {
+    quick_access_pins_with(&Real, limit, BUDGET)
+}
+
+/// [`quick_access_pins`] with a backend and a budget of the caller's choosing.
+pub fn quick_access_pins_with(be: &dyn Backend, limit: usize, budget: Duration) -> Vec<PathBuf> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let stem = appid::file_stem(appid::app_id("Microsoft.Windows.Explorer"));
+    let Some(mut bytes) = be.file(appid::AUTOMATIC_EXT, &stem) else { return Vec::new() };
+    // a file that does not parse may have been caught in the middle of Explorer's rewrite: once more
+    if automatic_file_looks_torn(&bytes) {
+        std::thread::sleep(TORN_READ_PAUSE);
+        if let Some(again) = be.file(appid::AUTOMATIC_EXT, &stem) {
+            bytes = again;
+        }
+    }
+    let Some((dl, mut streams)) = read_destlist(&bytes) else { return Vec::new() };
+    let entries: Vec<destlist::DestEntry> = dl.pinned().into_iter().take(limit).cloned().collect();
+    let blobs: Vec<Vec<u8>> = entries.iter().map(|e| streams.get(e.number).unwrap_or_default()).collect();
+    let facts: Vec<Option<LinkFacts>> = if blobs.is_empty() { Vec::new() } else { be.links(blobs, budget).unwrap_or_default() };
+    let disk = be.disk();
+    let mut out: Vec<PathBuf> = Vec::new();
+    for (k, e) in entries.iter().enumerate() {
+        // the entry's own stream says where the folder is now; the path the list noted stands in when
+        // the link could not be read (no stream, or the shell did not answer in time)
+        let f = facts.get(k).cloned().flatten().or_else(|| path_only(e));
+        let Some(item) = f.and_then(|f| lnk::to_item(&f, Role::Document, disk)) else { continue };
+        // Quick Access holds folders: a pin that runs something (a program, arguments) is not one
+        let JumpTarget::File(path) = item.target else { continue };
+        if !out.iter().any(|p| p.to_string_lossy().eq_ignore_ascii_case(&path.to_string_lossy())) {
+            out.push(path);
+        }
+    }
+    out
+}
+
 /// [`read`] with a backend and a budget of the caller's choosing, and the [`Report`].
 pub fn read_detailed(be: &dyn Backend, app: &AppKey, limit: usize, budget: Duration) -> (JumpList, Report) {
     let started = Instant::now();

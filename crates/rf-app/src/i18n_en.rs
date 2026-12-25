@@ -462,6 +462,8 @@ pub const EN: &[(&str, &str)] = &[
     ("Tam ekran", "Full screen"),
     ("Her zaman üstte", "Always on top"),
     ("Kütüphaneler", "Libraries"),
+    ("Dosya Gezgini'nin Hızlı Erişim sabitlemeleri", "File Explorer's Quick Access pins"),
+    ("Windows Dosya Gezgini'nde Hızlı Erişim'e sabitlenen klasörler sabitlenenlerin arasında da görünür; orada eklenip kaldırıldıkça burası da izler. Kendi sabitlemeleriniz değişmez", "Folders pinned to Quick Access in Windows File Explorer also stand with the pinned folders, and follow pins added or removed there. Your own pins are not changed"),
     ("Ağ", "Network"),
     ("Kütüphane açılamadı", "Couldn't open the library"),
     ("Değiştirmek için bir komuta tıklayıp yeni tuşlara basın (Esc: vazgeç). Özel kısayolun yanındaki ↺ varsayılana döndürür.", "To change one, click a command and press the new keys (Esc: cancel). ↺ next to a custom shortcut restores the default."),

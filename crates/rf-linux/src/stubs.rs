@@ -788,7 +788,13 @@ pub mod jumplist {
     pub fn set(_exe: &Path, _tasks: &[(&str, &str)], _categories: &[Category]) -> anyhow::Result<()> { Ok(()) }
 }
 
-pub mod jumplists {}
+pub mod jumplists {
+    use std::path::PathBuf;
+    /// Explorer's Quick Access pins (issue 4324): Windows only, so none here.
+    pub const QUICK_ACCESS_FILE: &str = "f01b4d95cf55d32a.automaticDestinations-ms";
+    pub fn quick_access_dir() -> Option<PathBuf> { None }
+    pub fn quick_access_pins(_limit: usize) -> Vec<PathBuf> { Vec::new() }
+}
 
 pub mod keys {
     pub fn shift_down() -> bool { false }

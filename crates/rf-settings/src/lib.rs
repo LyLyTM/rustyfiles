@@ -1966,6 +1966,9 @@ pub struct Settings {
     /// The limit of those files in MB; `None` = the default, 512 MB, and no key in the file.
     pub thumb_disk_mb: Option<u32>,
     pub show_libraries: bool,
+    /// The folders pinned to Windows File Explorer's Quick Access stand with the sidebar's pinned folders too, in Explorer's
+    /// order and following its changes (issue 4324). Off by default; rustyfiles' own pins are neither replaced nor written.
+    pub explorer_quick_access_pins: bool,
     /// A "Kullanıcı klasörleri" section in the sidebar, under the pinned folders: Desktop, Downloads, Documents, Pictures, Music and
     /// Videos apart from the pins, as Explorer listed them under "This PC" before Windows 11 put them with the pins. Each is where
     /// Windows has it now (a folder moved to another drive or into a sync folder too). Off by default; the pins stay as they are.
@@ -2938,6 +2941,7 @@ impl Default for Settings {
             thumb_disk_cache: true,
             thumb_disk_mb: None,
             show_libraries: false,
+            explorer_quick_access_pins: false,
             sidebar_user_folders: false,
             sidebar_recent: 0,
             hd_pinned_top: false,

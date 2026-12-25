@@ -80,7 +80,7 @@ mod pin_label_tests {
 
     #[test]
     fn a_pin_named_after_its_folder_keeps_that_name() {
-        let pin = super::Pinned { title: "Test".to_string(), path: std::path::PathBuf::from(r"C:\work\Test"), icon: super::L::Folder, shell_icon: None };
+        let pin = super::Pinned { title: "Test".to_string(), path: std::path::PathBuf::from(r"C:\work\Test"), icon: super::L::Folder, shell_icon: None, explorer: false };
         assert_eq!(super::pin_title(&pin), "Test");
     }
 
@@ -189,6 +189,9 @@ pub struct Pinned {
     pub icon: L,
     /// A shell item ("::{CLSID}") whose picture the Windows look shows instead of the folder's, as Explorer does for cloud folders.
     pub shell_icon: Option<String>,
+    /// Pinned in Explorer's Quick Access, not in rustyfiles (issue 4324): shown with the pins while the setting is on, but not
+    /// the user's own pin list's to reorder or remove; unpinning it is Explorer's, or the setting's.
+    pub explorer: bool,
 }
 
 #[derive(Clone)]
@@ -570,6 +573,53 @@ fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
     plain(a) == plain(b)
 }
 
+/// The sidebar's pinned folders with Explorer's Quick Access pins joined on (issue 4324): the user's own pins first, in their
+/// order and untouched, then Explorer's in Explorer's order, each folder once however its path is written (a folder pinned in
+/// both places stays the user's own pin, where they put it). A Quick Access pin on a known folder (Downloads and the like, which
+/// Explorer pins by default) takes that folder's title and picture, as an own pin on it does. Pure.
+fn with_explorer_pins(mut own: Vec<Pinned>, explorer: Vec<PathBuf>, known: &[(KnownFolder, PathBuf)]) -> Vec<Pinned> {
+    for path in explorer {
+        if own.iter().any(|p| same_folder(&p.path, &path)) {
+            continue;
+        }
+        let pin = match known.iter().find(|(_, p)| same_folder(p, &path)) {
+            Some((k, _)) => Pinned { title: k.title().to_string(), path, icon: known_icon(*k), shell_icon: None, explorer: true },
+            None => Pinned { title: rf_core::history::pin_name(&path), path, icon: L::Folder, shell_icon: None, explorer: true },
+        };
+        own.push(pin);
+    }
+    own
+}
+
+#[cfg(test)]
+mod explorer_pin_tests {
+    use super::{KnownFolder, Pinned, with_explorer_pins};
+    use rf_ui::IconName as L;
+    use std::path::PathBuf;
+
+    fn own(path: &str) -> Pinned {
+        Pinned { title: path.into(), path: PathBuf::from(path), icon: L::Folder, shell_icon: None, explorer: false }
+    }
+
+    /// Issue 4324: Explorer's pins follow the user's own in Explorer's order; a folder pinned in both places, or written two
+    /// ways, is listed once as the user's own pin.
+    #[test]
+    fn explorer_pins_join_after_the_users_own_once_each() {
+        let known = [(KnownFolder::Downloads, PathBuf::from(r"C:\Users\me\Downloads"))];
+        let merged = with_explorer_pins(
+            vec![own(r"D:\Mine"), own(r"C:\Work")],
+            vec![PathBuf::from(r"c:\work\"), PathBuf::from(r"C:\Users\me\Downloads"), PathBuf::from(r"E:\Shared"), PathBuf::from(r"e:\shared")],
+            &known,
+        );
+        let rows: Vec<(&str, bool)> = merged.iter().map(|p| (p.path.to_str().unwrap(), p.explorer)).collect();
+        assert_eq!(rows, [(r"D:\Mine", false), (r"C:\Work", false), (r"C:\Users\me\Downloads", true), (r"E:\Shared", true)]);
+        assert_eq!(merged[2].title, KnownFolder::Downloads.title(), "a known folder keeps its own title and picture");
+        assert_eq!(merged[2].icon, super::known_icon(KnownFolder::Downloads));
+        // nothing pinned in Explorer: the user's list as it was
+        assert_eq!(with_explorer_pins(vec![own(r"C:\Work")], Vec::new(), &known).len(), 1);
+    }
+}
+
 /// Where Google Drive for desktop may keep its folder, most likely first: the "My Drive" folder of a virtual drive (any letter, as
 /// "stream files" mounts it), and, when the app is installed (`installed`), the folder a "mirror files" setup uses: under the user
 /// profile or at the root of a drive (`D:\\Google Drive`). Only drives in `present` are tried; the caller keeps the ones that exist.
@@ -624,7 +674,7 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
                     known.shell_icon = shell_icon;
                 }
             }
-            None => out.push(Pinned { title, path, icon, shell_icon }),
+            None => out.push(Pinned { title, path, icon, shell_icon, explorer: false }),
         }
     };
     for (var, title) in [("OneDriveConsumer", "OneDrive"), ("OneDriveCommercial", "OneDrive (İş)"), ("OneDrive", "OneDrive")] {
@@ -677,7 +727,7 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
                 if let Ok(d) = lxss.open(&k) {
                     if let Ok(name) = d.get_string("DistributionName") {
                         let path = PathBuf::from(format!(r"\\wsl.localhost\{name}"));
-                        out.push(Pinned { title: format!("WSL: {name}"), path, icon: L::SquareTerminal, shell_icon: None });
+                        out.push(Pinned { title: format!("WSL: {name}"), path, icon: L::SquareTerminal, shell_icon: None, explorer: false });
                     }
                 }
             }
@@ -716,6 +766,9 @@ pub struct Places {
     recent_read: Option<std::time::Instant>,
     /// The watch on Windows' Recent folder (see `watch_recent`).
     _recent_watch: Option<rf_win::watch::DirWatch>,
+    /// The watch on Explorer's Quick Access file (see `watch_quick_access`).
+    _quick_access_watch: Option<rf_win::watch::DirWatch>,
+    _quick_access_task: Option<Task<()>>,
     /// The cloud / WSL entries have been read (the other half of `extras_loaded`).
     cloud_done: bool,
     /// The first reading of the recent items (see `first_recent`): waiting its moment, or reading.
@@ -752,18 +805,22 @@ impl Places {
                 _recent_task: None,
                 recent_read: None,
                 _recent_watch: None,
+                _quick_access_watch: None,
+                _quick_access_task: None,
                 cloud_done: false,
                 _first_recent: None,
                 first_recent_now: false,
             };
         this.refresh(cx);
         this.watch_recent(cx);
+        this.watch_quick_access(cx);
         // the drives the user hides (Settings > Files and folders, a drive's own menu) leave and come back at once
         let mut hidden = rf_win::drives::hidden();
         // and the pins, when they change anywhere (a pinned folder deleted or renamed: `pins_follow`)
         let mut pins = cx.global::<crate::settings::Settings>().pinned.clone();
         let mut recycle_theme = cx.global::<crate::settings::Settings>().windows_file_explorer_theme;
         let mut show_libraries = cx.global::<crate::settings::Settings>().show_libraries;
+        let mut explorer_pins = cx.global::<crate::settings::Settings>().explorer_quick_access_pins;
         // (a pinned hidden folder leaves and comes back with "Show hidden items": issue 5075)
         let mut show_hidden = cx.global::<crate::settings::Settings>().show_hidden;
         let mut show_system = cx.global::<crate::settings::Settings>().show_system_files;
@@ -772,6 +829,7 @@ impl Places {
             let settings = cx.global::<crate::settings::Settings>();
             let now_pins = settings.pinned.clone();
             let now_libraries = settings.show_libraries;
+            let now_explorer_pins = settings.explorer_quick_access_pins;
             let now_recycle_theme = settings.windows_file_explorer_theme;
             let now_hidden = settings.show_hidden;
             let now_system = settings.show_system_files;
@@ -779,10 +837,11 @@ impl Places {
                 p.set_recycle_icon_hovered(false, cx);
             }
             recycle_theme = now_recycle_theme;
-            if now != hidden || now_pins != pins || now_libraries != show_libraries || now_hidden != show_hidden || now_system != show_system {
+            if now != hidden || now_pins != pins || now_libraries != show_libraries || now_explorer_pins != explorer_pins || now_hidden != show_hidden || now_system != show_system {
                 hidden = now;
                 pins = now_pins;
                 show_libraries = now_libraries;
+                explorer_pins = now_explorer_pins;
                 show_hidden = now_hidden;
                 show_system = now_system;
                 p.refresh(cx);
@@ -975,6 +1034,38 @@ impl Places {
         }));
     }
 
+    /// Keeps Explorer's Quick Access pins in step with Explorer (issue 4324): pinning or unpinning a folder there rewrites its
+    /// one automatic-destinations file, and the pins are read again a moment after. The folder holds every app's jump list, so
+    /// only that file's change counts; with the setting off the reading is skipped and nothing is refreshed.
+    fn watch_quick_access(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = rf_win::jumplists::quick_access_dir() else { return };
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        match rf_win::watch::watch_dir_changes(&dir, std::time::Duration::from_millis(500), move |ch| {
+            if ch.rescan || ch.names.iter().any(|n| n.eq_ignore_ascii_case(rf_win::jumplists::QUICK_ACCESS_FILE)) {
+                let _ = tx.unbounded_send(());
+            }
+        }) {
+            Ok(w) => self._quick_access_watch = Some(w),
+            Err(e) => {
+                log::warn!("quick access pins: the folder cannot be watched: {e:#}");
+                return;
+            }
+        }
+        self._quick_access_task = Some(cx.spawn(async move |this, cx| {
+            use futures::StreamExt;
+            while rx.next().await.is_some() {
+                while rx.try_recv().is_ok() {}
+                let on = cx.try_read_global::<crate::settings::Settings, _>(|s, _| s.explorer_quick_access_pins).unwrap_or(false);
+                if on && this.update(cx, |p, cx| p.refresh(cx)).is_err() {
+                    break;
+                }
+                if this.upgrade().is_none() {
+                    break;
+                }
+            }
+        }));
+    }
+
     /// Home is shown: the recent items it lists are read now, not at the moment `refresh` set for them.
     pub fn ensure_recent(&mut self, cx: &mut Context<Self>) {
         if self.recent_read.is_none() && !self.first_recent_now {
@@ -1017,6 +1108,8 @@ impl Places {
         // (the libraries are listed in the sidebar only when the setting is on; reading them costs 30 to 50 ms of CPU at a start, and a
         // library that is opened some other way is read by its own listing: `Msg::LibrarySave`)
         let want_libraries = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.show_libraries);
+        // Explorer's Quick Access pins with the sidebar's (issue 4324): read with the pins, off the UI thread, only while on
+        let want_explorer_pins = cx.try_global::<crate::settings::Settings>().is_some_and(|s| s.explorer_quick_access_pins);
         let (show_hidden, show_system) = cx
             .try_global::<crate::settings::Settings>()
             .map_or((false, false), |s| (s.show_hidden, s.show_system_files));
@@ -1033,25 +1126,28 @@ impl Places {
             let known = rf_win::known_folders();
             // (SHGetKnownFolderPath: a folder moved to another drive or into a sync folder is found where it is now)
             let user_folders: Vec<(KnownFolder, Pinned)> =
-                known.iter().map(|(k, path)| (*k, Pinned { title: k.title().to_string(), path: path.clone(), icon: known_icon(*k), shell_icon: None })).collect();
+                known.iter().map(|(k, path)| (*k, Pinned { title: k.title().to_string(), path: path.clone(), icon: known_icon(*k), shell_icon: None, explorer: false })).collect();
             let pinned = match user_pins {
                 None => known
-                    .into_iter()
-                    .map(|(k, path)| Pinned { title: k.title().to_string(), path, icon: known_icon(k), shell_icon: None })
+                    .iter()
+                    .map(|(k, path)| Pinned { title: k.title().to_string(), path: path.clone(), icon: known_icon(*k), shell_icon: None, explorer: false })
                     .collect::<Vec<_>>(),
                 Some(paths) => paths
                     .into_iter()
                     .map(|path| match known.iter().find(|(_, p)| *p == path) {
-                        Some((k, _)) => Pinned { title: k.title().to_string(), path, icon: known_icon(*k), shell_icon: None },
+                        Some((k, _)) => Pinned { title: k.title().to_string(), path, icon: known_icon(*k), shell_icon: None, explorer: false },
                         None => Pinned {
                             title: rf_core::history::pin_name(&path),
                             path,
                             icon: L::Folder,
                             shell_icon: None,
+                            explorer: false,
                         },
                     })
                     .collect(),
             };
+            // Explorer's Quick Access pins after the user's own (issue 4324); read here, never written back
+            let pinned = if want_explorer_pins { with_explorer_pins(pinned, rf_win::jumplists::quick_access_pins(100), &known) } else { pinned };
             // A pinned folder with the Hidden attribute is not listed while hidden items are off, as in
             // Explorer's Quick access; the pin itself stays in the settings and returns in its place
             // when they are shown again (issue 5075). The attribute is read here, off the UI thread.

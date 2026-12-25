@@ -430,3 +430,29 @@ fn the_dock_s_lower_case_key_gives_way_to_the_launch_path_with_the_program_s_own
     let other = AppKey::from_dock_app(&app(r"c:\a\a.exe", Some(Launch::Exe { path: r"C:\b\b.exe".into(), args: String::new() })));
     assert_eq!(other.exe.as_deref(), Some(Path::new(r"c:\a\a.exe")));
 }
+
+#[test]
+fn quick_access_pins_are_explorers_pinned_folders_in_its_order() {
+    // issue 4324: Explorer's own automatic-destinations file, its pinned entries the Quick Access pins
+    assert_eq!(QUICK_ACCESS_FILE, format!("{}.{}", appid::file_stem(appid::app_id("Microsoft.Windows.Explorer")), appid::AUTOMATIC_EXT));
+    let mut be = Fake::new(&[r"C:\Work", r"c:\work", r"D:\Photos", r"C:\Work\Inner", r"C:\Apps\app.exe"]);
+    be.put(
+        appid::AUTOMATIC_EXT,
+        "Microsoft.Windows.Explorer",
+        automatic_file(6, &[
+            (e(1, None, 900, r"C:\Recent"), Some(doc(r"C:\Recent"))), // used lately, not pinned: not a Quick Access pin
+            (e(2, Some(1), 100, r"D:\Photos"), Some(doc(r"D:\Photos"))),
+            (e(3, Some(0), 100, r"C:\Work"), Some(doc(r"C:\Work"))),
+            (e(4, Some(2), 100, r"C:\Gone"), Some(doc(r"C:\Gone"))), // the folder is gone: left out
+            (e(5, Some(3), 100, r"c:\work"), Some(doc(r"c:\work"))), // the same folder written again: once
+            (e(6, Some(4), 100, r"C:\Work\Inner"), None),            // no stream: the DestList path stands in
+            (e(7, Some(5), 100, r"C:\Apps\app.exe"), Some(doc(r"C:\Apps\app.exe"))), // runs something: not a folder pin
+        ]),
+    );
+    let pins = quick_access_pins_with(&be, 10, Duration::from_secs(10));
+    assert_eq!(pins, vec![PathBuf::from(r"C:\Work"), PathBuf::from(r"D:\Photos"), PathBuf::from(r"C:\Work\Inner")], "Explorer's pin order, not the file's");
+    // no such file (Quick Access never used): no pins, and no asking the shell
+    let be = Fake::new(&[]);
+    assert!(quick_access_pins_with(&be, 10, Duration::from_secs(10)).is_empty());
+    assert!(be.links_calls.borrow().is_empty());
+}

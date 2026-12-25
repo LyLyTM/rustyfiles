@@ -5206,6 +5206,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     ))));
     let hidden = s.sidebar_hidden.clone();
     let libs = s.show_libraries;
+    let quick_access = s.explorer_quick_access_pins;
     let user_folders = s.sidebar_user_folders;
     let recent = s.sidebar_recent;
     let groups_on = s.sidebar_groups_on;
@@ -5273,6 +5274,15 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 sub(&pp, t!("Kütüphaneler"), Some(t!("Sabitlenenlerle aynı klasörleri gösterir")), switch("sb-libs", &pp, libs, move |_, cx| {
                     settings::update(cx, |s| s.show_libraries = !libs)
                 })),
+                // issue 4324: Explorer's Quick Access pins join the sidebar's, read-only and following Explorer's changes
+                sub(
+                    &pp,
+                    t!("Dosya Gezgini'nin Hızlı Erişim sabitlemeleri"),
+                    Some(t!("Windows Dosya Gezgini'nde Hızlı Erişim'e sabitlenen klasörler sabitlenenlerin arasında da görünür; orada eklenip kaldırıldıkça burası da izler. Kendi sabitlemeleriniz değişmez")),
+                    switch("sb-quick-access", &pp, quick_access, move |_, cx| {
+                        settings::update(cx, |s| s.explorer_quick_access_pins = !quick_access)
+                    }),
+                ),
                 sub(&pp, t!("Ağ sürücüleri Ağ bölümünde"), Some(t!("Eşlenmiş ağ sürücüleri Sürücüler yerine Ağ bölümünde listelenir")), switch("sb-net-drives", &pp, net_apart, move |_, cx| {
                     settings::update(cx, |s| s.sidebar_network_drives_apart = !net_apart)
                 })),

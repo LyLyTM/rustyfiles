@@ -6861,12 +6861,13 @@ impl Workspace {
 
     /// The pin list as it is right now: the user's list from settings (updated synchronously),
     /// else the defaults shown by `Places`. `Places` itself refreshes asynchronously, so reading it
-    /// right after a change would undo that change.
+    /// right after a change would undo that change. Explorer's Quick Access pins shown with them
+    /// (issue 4324) are not the user's list and never enter it.
     fn current_pins(&self, cx: &App) -> Vec<PathBuf> {
         cx.global::<crate::settings::Settings>()
             .pinned
             .clone()
-            .unwrap_or_else(|| self.places.read(cx).pinned.iter().map(|f| f.path.clone()).collect())
+            .unwrap_or_else(|| self.places.read(cx).pinned.iter().filter(|f| !f.explorer).map(|f| f.path.clone()).collect())
     }
 
     /// Reorders pinned entries (drag & drop in the sidebar); persisted as the user's pin list.
@@ -9476,7 +9477,8 @@ impl Workspace {
     }
 
     fn pinned_recycle_item(&self, p: &Palette, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let len = self.places.read(cx).pinned.len();
+        // the bin's place counts the user's own pins; Explorer's follow them (issue 4324)
+        let len = self.places.read(cx).pinned.iter().filter(|f| !f.explorer).count();
         let position = cx.global::<crate::settings::Settings>().recycle_pin_position.unwrap_or(len).min(len);
         let active = self.active_tab().read(cx).location() == &Location::RecycleBin;
         let accent = p.accent;
@@ -9787,7 +9789,8 @@ impl Workspace {
             let drag = PinDrag { ix: i, path: f.path.clone(), title: title.clone().into() };
             let target_path = f.path.clone();
             let recycle_target = f.path.clone();
-            let item = self.sidebar_item(("sb-pin", i).into(), f.icon, p.accent, title, loc, active, true, None, p, cx, crate::icon_theme::FOLDER_NAMES);
+            // an Explorer pin has no unpin button and no drop edge of its own: it is Explorer's to remove (issue 4324)
+            let item = self.sidebar_item(("sb-pin", i).into(), f.icon, p.accent, title, loc, active, !f.explorer, None, p, cx, crate::icon_theme::FOLDER_NAMES);
             // drag a pin onto another to reorder
             head = head.child(
                 div()
@@ -14613,7 +14616,7 @@ mod hidden_places_tests {
 
     #[test]
     fn a_place_hidden_on_its_own_leaves_the_others() {
-        let place = |p: &str| Pinned { title: p.into(), path: p.into(), icon: L::Cloud, shell_icon: None };
+        let place = |p: &str| Pinned { title: p.into(), path: p.into(), icon: L::Cloud, shell_icon: None, explorer: false };
         let all = vec![place(r"C:\Users\u\OneDrive"), place(r"C:\Users\u\Proton Drive"), place(r"\wsl.localhost\Ubuntu")];
         let shown = visible_places(all.clone(), &[r"c:\users\u\onedrive".into()]);
         let paths: Vec<_> = shown.iter().map(|p| p.path.to_string_lossy().into_owned()).collect();
