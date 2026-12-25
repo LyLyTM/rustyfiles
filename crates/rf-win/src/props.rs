@@ -85,6 +85,8 @@ pub struct Editable {
     pub tags: String,
     pub comment: String,
     pub authors: String,
+    /// Explorer's star rating, 0 (unrated) to 5.
+    pub rating: u8,
 }
 
 fn editable_keys() -> [PROPERTYKEY; 5] {
@@ -104,11 +106,15 @@ pub fn editable(path: &Path) -> Option<Editable> {
     // (S_OK = writable; S_FALSE and errors are not)
     let writable = |k: &PROPERTYKEY| unsafe { caps.IsPropertyWritable(k) }.is_ok();
     let keys = editable_keys();
-    if !keys.iter().any(writable) {
+    if !keys.iter().any(writable) && !writable(&PKEY_Rating) {
         return None;
     }
     let get = |k: &PROPERTYKEY| display(&store, k).unwrap_or_default();
-    Some(Editable { title: get(&keys[0]), subject: get(&keys[1]), tags: get(&keys[2]), comment: get(&keys[3]), authors: get(&keys[4]) })
+    let rating = unsafe { store.GetValue(&PKEY_Rating) }
+        .ok()
+        .and_then(|pv| unsafe { windows::Win32::System::Com::StructuredStorage::PropVariantToUInt32(&pv) }.ok())
+        .map_or(0, rf_core::wintags::rating_stars);
+    Some(Editable { title: get(&keys[0]), subject: get(&keys[1]), tags: get(&keys[2]), comment: get(&keys[3]), authors: get(&keys[4]), rating })
 }
 
 /// Writes the fields of `new` that differ from `old` into the file. An empty text removes the
@@ -138,6 +144,21 @@ pub fn set_editable(path: &Path, old: &Editable, new: &Editable) -> anyhow::Resu
             unsafe { PSCoerceToCanonicalValue(key, &mut pv) }?;
         }
         unsafe { store.SetValue(key, &pv) }?;
+        changed = true;
+    }
+    if old.rating != new.rating {
+        // the stored 0-99 value, coerced to the property's own type; 0 stars removes it
+        let mut pv = match rf_core::wintags::rating_value(new.rating) {
+            Some(v) => {
+                let wt = wide(&v.to_string());
+                let mut pv = unsafe { InitPropVariantFromStringAsVector(PCWSTR(wt.as_ptr())) }?;
+                unsafe { PSCoerceToCanonicalValue(&PKEY_Rating, &mut pv) }?;
+                pv
+            }
+            None => PROPVARIANT::default(),
+        };
+        unsafe { store.SetValue(&PKEY_Rating, &pv) }?;
+        let _ = &mut pv;
         changed = true;
     }
     if changed {

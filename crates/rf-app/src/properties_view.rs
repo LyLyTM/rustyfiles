@@ -461,6 +461,8 @@ pub struct PropsView {
     /// comment, authors).
     desc_loaded: Option<rf_win::props::Editable>,
     desc_inputs: Option<[Entity<InputState>; 5]>,
+    /// The star rating as picked in the Details tab (0-5).
+    desc_rating: u8,
     /// A drive's label as loaded, and its text box.
     label_loaded: String,
     label_input: Option<Entity<InputState>>,
@@ -587,6 +589,7 @@ impl PropsView {
             hotkey: crate::hotkey_field::HotkeyState::new(window, cx),
             desc_loaded: None,
             desc_inputs: None,
+            desc_rating: 0,
             label_loaded: String::new(),
             label_input: None,
             compat_exe: None,
@@ -647,6 +650,7 @@ impl PropsView {
                     };
                     if let Some(d) = l.desc {
                         v.desc_inputs = Some([&d.title, &d.subject, &d.tags, &d.comment, &d.authors].map(|s| mk_input(s, window, cx)));
+                        v.desc_rating = d.rating;
                         v.desc_loaded = Some(d);
                     }
                     if let Some(d) = &v.drive {
@@ -876,7 +880,7 @@ impl PropsView {
     fn desc_now(&self, cx: &App) -> Option<rf_win::props::Editable> {
         let i = self.desc_inputs.as_ref()?;
         let get = |n: usize| i[n].read(cx).value().trim().to_string();
-        Some(rf_win::props::Editable { title: get(0), subject: get(1), tags: get(2), comment: get(3), authors: get(4) })
+        Some(rf_win::props::Editable { title: get(0), subject: get(1), tags: get(2), comment: get(3), authors: get(4), rating: self.desc_rating })
     }
 
     /// The drive's label as typed, when it differs from the one it has.
@@ -1851,7 +1855,7 @@ impl PropsView {
         link_button(p, "win-props2", L::ExternalLink, t!("Windows özellikleri…")).when(no_windows_properties(self.in_archive()), |d| d.hidden()).on_click(cx.listener(|v, _, _, _| v.windows_properties())).into_any_element()
     }
 
-    fn render_details(&self, p: &Palette) -> Vec<AnyElement> {
+    fn render_details(&self, p: &Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
         if let Some(inputs) = &self.desc_inputs {
             let field = |label: &'static str, input: &Entity<InputState>| {
@@ -1874,6 +1878,28 @@ impl PropsView {
                     field(t!("Etiketler"), &inputs[2]),
                     field(t!("Yorumlar"), &inputs[3]),
                     field(t!("Yazarlar"), &inputs[4]),
+                    h_flex()
+                        .w_full()
+                        .gap_3()
+                        .items_center()
+                        .py(px(4.))
+                        .text_sm()
+                        .child(div().w(px(150.)).flex_shrink_0().text_color(p.text_secondary).child(t!("Puan")))
+                        .child(h_flex().gap_1().children((1..=5u8).map(|star| {
+                            let filled = star <= self.desc_rating;
+                            div()
+                                .id(("desc-rating", star as usize))
+                                .cursor_pointer()
+                                .text_lg()
+                                .text_color(if filled { p.accent } else { p.text_secondary })
+                                .child(if filled { "★" } else { "☆" })
+                                .on_click(cx.listener(move |v, _, _, cx| {
+                                    // clicking the current rating again clears it, as in Explorer
+                                    v.desc_rating = if v.desc_rating == star { 0 } else { star };
+                                    cx.notify();
+                                }))
+                        })))
+                        .into_any_element(),
                     note(p, t!("Dosyanın içine yazılır; birden çok etiket ya da yazar noktalı virgülle ayrılır.")),
                 ],
             ));
@@ -2500,7 +2526,7 @@ impl Render for PropsView {
             Page::WebShortcut => self.render_web_shortcut(&p),
             Page::Compat => self.render_compat(&p, cx),
             Page::Security => self.render_security(&p, cx),
-            Page::Details => self.render_details(&p),
+            Page::Details => self.render_details(&p, cx),
             Page::Signatures => self.render_signatures(&p, cx),
             Page::Sharing => self.render_sharing(&p, cx),
             Page::Customize => self.render_customize(&p, cx),

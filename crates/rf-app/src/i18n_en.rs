@@ -311,6 +311,7 @@ pub const EN: &[(&str, &str)] = &[
     ("Sanatçı", "Artist"),
     ("Albüm", "Album"),
     ("Başlık", "Title"),
+    ("Puan", "Rating"),
     ("Sayfa", "Pages"),
     ("Yazar", "Author"),
     ("Geri Dönüşüm Kutusu", "Recycle Bin"),

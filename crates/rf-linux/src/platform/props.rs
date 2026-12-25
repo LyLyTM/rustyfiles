@@ -19,6 +19,8 @@ pub struct Editable {
     pub tags: String,
     pub comment: String,
     pub authors: String,
+    /// Explorer's star rating, 0 (unrated) to 5.
+    pub rating: u8,
 }
 
 pub fn editable(_path: &Path) -> Option<Editable> {

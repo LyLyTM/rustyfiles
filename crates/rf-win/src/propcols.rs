@@ -262,7 +262,7 @@ fn value_of(pv: &PROPVARIANT, text: &str) -> PropValue {
     }
 }
 
-fn read_cell(store: &IPropertyStore, key: &PROPERTYKEY) -> PropCell {
+fn read_cell(store: &IPropertyStore, key: &PROPERTYKEY, name: &str) -> PropCell {
     let Ok(pv) = (unsafe { store.GetValue(key) }) else { return PropCell::empty() };
     if pv.is_empty() || pv.vt() == VT_NULL {
         return PropCell::empty();
@@ -278,6 +278,16 @@ fn read_cell(store: &IPropertyStore, key: &PROPERTYKEY) -> PropCell {
     if text.is_empty() && value.is_empty() {
         return PropCell::empty();
     }
+    // Explorer's Rating column shows stars, not the stored 0-99 number
+    if name == RATING {
+        if let PropValue::Int(v) = value {
+            let stars = rf_core::wintags::rating_stars(v.clamp(0, 99) as u32);
+            if stars > 0 {
+                return PropCell::new(&rf_core::wintags::rating_text(stars), value);
+            }
+            return PropCell::empty();
+        }
+    }
     PropCell::new(&text, value)
 }
 
@@ -292,7 +302,7 @@ fn read_on_sta(path: &Path, names: &[Arc<str>], keys: &KeyMap, flags: GETPROPERT
     Ok(names
         .iter()
         .map(|n| match key_of(keys, n) {
-            Some(k) => read_cell(&store, &k),
+            Some(k) => read_cell(&store, &k, n),
             None => PropCell::empty(),
         })
         .collect())
@@ -312,6 +322,10 @@ pub fn precheck(attributes: u32) -> Result<(), ReadFail> {
 
 /// The one property a folder can answer from its own `desktop.ini` (issue 2038).
 pub const COMMENT: &str = "System.Comment";
+
+/// Explorer's star rating. A file answers it from its property store; a folder from its
+/// `desktop.ini` (the same place its tags live).
+pub const RATING: &str = "System.Rating";
 
 /// The target of a link: a shortcut answers it from the property system and an NTFS symbolic
 /// link or junction from its reparse point (issue 4784).
@@ -350,20 +364,27 @@ fn ini_text(bytes: &[u8], acp: u32) -> String {
 /// column of a symbolic link or junction have a value.
 /// Explorer only honours `desktop.ini` in a folder marked read only or system so only those are read.
 fn folder_cells(path: &Path, attributes: u32, names: &[Arc<str>], target: Option<&Path>) -> Vec<PropCell> {
-    let note = if attributes & (attrs::READONLY | attrs::SYSTEM) != 0 {
-        std::fs::read(path.join("desktop.ini")).ok().and_then(|bytes| {
+    let ini = if attributes & (attrs::READONLY | attrs::SYSTEM) != 0 {
+        std::fs::read(path.join("desktop.ini")).ok().map(|bytes| {
             let acp = unsafe { windows::Win32::Globalization::GetACP() };
-            rf_core::wintags::folder_note(&ini_text(&bytes, acp))
+            ini_text(&bytes, acp)
         })
     } else {
         None
     };
+    let note = ini.as_deref().and_then(rf_core::wintags::folder_note);
+    let rating = ini.as_deref().map_or(0, rf_core::wintags::folder_rating);
     names
         .iter()
         .map(|n| {
             if &**n == COMMENT {
                 match &note {
                     Some(text) => PropCell::new(text, PropValue::text(text)),
+                    None => PropCell::empty(),
+                }
+            } else if &**n == RATING {
+                match rf_core::wintags::rating_value(rating) {
+                    Some(v) => PropCell::new(&rf_core::wintags::rating_text(rating), PropValue::Int(i64::from(v))),
                     None => PropCell::empty(),
                 }
             } else if &**n == LINK_TARGET {
@@ -565,7 +586,7 @@ impl PropSource for SystemSource {
                 if attributes & attrs::DIRECTORY != 0 {
                     // a folder answers only the Comment column from its note (issue 2038) and a
                     // folder link the Link target column (issue 4784)
-                    if target.is_some() || names.iter().any(|n| &**n == COMMENT) {
+                    if target.is_some() || names.iter().any(|n| matches!(&**n, COMMENT | RATING)) {
                         return Ok(folder_cells(path, attributes, names, target.as_deref()));
                     }
                     return Err(ReadFail::Unavailable);

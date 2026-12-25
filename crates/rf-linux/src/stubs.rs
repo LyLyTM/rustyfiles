@@ -975,6 +975,7 @@ pub mod propcols {
     use rf_core::propcols::{PropCell, PropKind};
 
     pub const COMMENT: &str = "System.Comment";
+    pub const RATING: &str = "System.Rating";
     pub const LINK_TARGET: &str = "System.Link.TargetParsingPath";
 
     #[derive(Debug, Clone)]
